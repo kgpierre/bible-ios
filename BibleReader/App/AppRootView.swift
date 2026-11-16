@@ -14,6 +14,9 @@ struct AppRootView: View {
     /// The top of the compact bottom controls (passage, tabs, and Read Aloud's player) in global
     /// coordinates. The reader's safe area doesn't include them, so it reserves this directly.
     @State private var compactChromeTop: CGFloat?
+    /// The Appearance and Summary toolbar buttons' frames in global coordinates, so their popovers
+    /// point at the buttons wherever the system places the trailing group.
+    @State private var panelSourceFrames: [PanelSource: CGRect] = [:]
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -423,9 +426,16 @@ struct AppRootView: View {
     /// vertical toolbar UIKit couldn't always resolve that button and fell back to the window's
     /// top-left corner, on the left page.
     private func readerPanels(wide: Bool) -> some View {
+        GeometryReader { proxy in
+            readerPanels(wide: wide, in: proxy)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func readerPanels(wide: Bool, in proxy: GeometryProxy) -> some View {
         let vertical = wide && hasVerticalBar
         // A vertical toolbar column: point right at it, at the height of its first controls. A top
-        // toolbar: point up at its trailing group from just below it.
+        // toolbar: point up at the button from just below it.
         let edge: Edge = vertical ? .trailing : .top
         let width = panelWidth(wide: wide)
         return ZStack {
@@ -446,6 +456,7 @@ struct AppRootView: View {
                         .presentationDetents([.medium, .large])
                         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 }
+                .position(panelAnchorPoint(.appearance, vertical: vertical, in: proxy))
             panelAnchor
                 .popover(item: $state.summary, arrowEdge: edge) { summary in
                     ChapterSummaryView(state: summary) { source in
@@ -460,16 +471,28 @@ struct AppRootView: View {
                     .presentationCompactAdaptation(.sheet)
                     .presentationDetents([.medium, .large])
                 }
+                .position(panelAnchorPoint(.summary, vertical: vertical, in: proxy))
         }
-        // Level with the column's first controls (Appearance at about 130–166 points on the Duo
-        // inner display simulator, iOS 27.2); the system doesn't report the toolbar's frame.
-        .padding(.top, vertical ? 148 : 0)
-        .padding(.trailing, vertical ? 0 : 24)
-        .accessibilityHidden(true)
     }
 
     private var panelAnchor: some View {
         Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
+    }
+
+    /// Just below the measured toolbar button in a top toolbar. The system doesn't always put the
+    /// trailing group at the window's edge (the unfolded Duo leaves room for its status area), so a
+    /// fixed corner pointed past the buttons. Without a measurement, and in the Duo's vertical
+    /// column, keep the earlier fixed anchors.
+    private func panelAnchorPoint(_ source: PanelSource, vertical: Bool, in proxy: GeometryProxy) -> CGPoint {
+        let bounds = proxy.frame(in: .global)
+        if !vertical, let button = panelSourceFrames[source], !button.isEmpty {
+            return CGPoint(x: min(max(button.midX - bounds.minX, 0.5), bounds.width - 0.5),
+                           y: max(button.maxY - bounds.minY, 0.5))
+        }
+        // Level with the column's first controls (Appearance at about 130–166 points on the Duo
+        // inner display simulator, iOS 27.2), or just below a top toolbar's trailing group.
+        return vertical ? CGPoint(x: bounds.width - 0.5, y: 148.5)
+                        : CGPoint(x: bounds.width - 24.5, y: 0.5)
     }
 
     /// At most 400 points; in a wide window, no wider than the trailing page beside the toolbar, so
@@ -491,6 +514,7 @@ struct AppRootView: View {
         Button { state.isAppearancePresented = true } label: { ToolbarGlyph(systemName: "textformat.size") }
             .accessibilityLabel("Appearance")
             .accessibilityIdentifier("appearanceButton")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelSourceFrames[.appearance] = $0 }
     }
 
     private var summaryButton: some View {
@@ -502,6 +526,7 @@ struct AppRootView: View {
         .accessibilityLabel("Summarize current chapter")
         .accessibilityIdentifier("chapterSummaryButton")
         .disabled(state.reader.document == nil || state.reader.isLoading)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelSourceFrames[.summary] = $0 }
     }
 
     @ViewBuilder private var saveChapterButton: some View {
@@ -582,3 +607,6 @@ private extension View {
     // About reads the app-owned TipStore; a non-observing store keeps the preview off StoreKit.
     AppRootView().environment(TipStore(observeTransactions: false))
 }
+
+/// The toolbar buttons whose popovers point back at them.
+private enum PanelSource: Hashable { case appearance, summary }
