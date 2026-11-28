@@ -354,9 +354,9 @@ struct AppRootView: View {
             Text(state.reader.document?.reference ?? "")
                 .font(.title2.weight(.semibold)).fontDesign(.serif)
             HStack(spacing: 24) {
-                Button("Previous Chapter", systemImage: "chevron.left") { state.reader.moveChapter(by: -1) }
+                Button("Previous Chapter", systemImage: "chevron.left") { state.moveChapter(by: -1) }
                     .disabled(!state.reader.hasAdjacentChapter(-1))
-                Button("Next Chapter", systemImage: "chevron.right") { state.reader.moveChapter(by: 1) }
+                Button("Next Chapter", systemImage: "chevron.right") { state.moveChapter(by: 1) }
                     .disabled(!state.reader.hasAdjacentChapter(1))
             }
             .buttonStyle(.glass)
@@ -544,9 +544,9 @@ struct AppRootView: View {
     private var moreMenu: some View {
         Menu {
             Section {
-                Button("Previous Chapter", systemImage: "chevron.left") { state.reader.moveChapter(by: -1) }
+                Button("Previous Chapter", systemImage: "chevron.left") { state.moveChapter(by: -1) }
                     .disabled(!state.reader.hasAdjacentChapter(-1))
-                Button("Next Chapter", systemImage: "chevron.right") { state.reader.moveChapter(by: 1) }
+                Button("Next Chapter", systemImage: "chevron.right") { state.moveChapter(by: 1) }
                     .disabled(!state.reader.hasAdjacentChapter(1))
                 if state.narration.status.isActive {
                     Button("Stop Reading Aloud", systemImage: "stop.fill") { state.narration.stop() }

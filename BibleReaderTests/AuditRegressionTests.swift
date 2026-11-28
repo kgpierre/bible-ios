@@ -143,6 +143,53 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.backgroundsURL.path), [])
     }
 
+    // MARK: Read Aloud follows Previous/Next Chapter
+
+    @MainActor private func narratingState(_ reader: ReaderState) -> (AppState, ScriptedSpeechSynthesizer) {
+        let synth = ScriptedSpeechSynthesizer()
+        let voice = NarrationVoice(id: "com.apple.voice.test", name: "Test", language: "en-US", quality: .enhanced)
+        let narration = NarrationController(
+            source: reader.narrationSource(), synthesizer: synth, audio: SilentNarrationAudioSession(), nowPlaying: RecordingNowPlaying(),
+            preferences: NarrationPreferences(defaults: UserDefaults(suiteName: "ChapterMove-\(UUID().uuidString)")!),
+            voices: NarrationVoiceCatalog(load: { [voice] }, preferredLanguage: "en-US",
+                                          personalStatus: { .unsupported }, requestPersonal: { .unsupported }))
+        return (AppState(reader: reader, narration: narration), synth)
+    }
+
+    @MainActor func testNextChapterMovesPlayingNarration() async throws {
+        let reader = try await reader()
+        let (state, synth) = narratingState(reader)
+        reader.navigate(to: try XCTUnwrap(reader.catalogChapter("\(edition):JHN:3")))
+        try await wait { reader.chapterID == "\(edition):JHN:3" && !reader.isNavigating }
+        state.readCurrentChapterAloud()
+        try await wait { !synth.queue.isEmpty }
+        synth.startNext()
+        try await wait { state.narration.status == .playing }
+        state.moveChapter(by: 1)
+        try await wait { reader.chapterID == "\(edition):JHN:4" && state.narration.chapterID == "\(edition):JHN:4" && !reader.isNavigating }
+        XCTAssertEqual(reader.chapterID, "\(edition):JHN:4")
+        XCTAssertEqual(state.narration.chapterID, "\(edition):JHN:4", "Playing narration moves with Next Chapter")
+        state.moveChapter(by: -1)
+        try await wait { reader.chapterID == "\(edition):JHN:3" && state.narration.chapterID == "\(edition):JHN:3" && !reader.isNavigating }
+        XCTAssertEqual(state.narration.chapterID, "\(edition):JHN:3", "and with Previous Chapter")
+    }
+
+    @MainActor func testNextChapterLeavesPausedNarration() async throws {
+        let reader = try await reader()
+        let (state, synth) = narratingState(reader)
+        reader.navigate(to: try XCTUnwrap(reader.catalogChapter("\(edition):JHN:3")))
+        try await wait { reader.chapterID == "\(edition):JHN:3" && !reader.isNavigating }
+        state.readCurrentChapterAloud()
+        try await wait { !synth.queue.isEmpty }
+        synth.startNext()
+        try await wait { state.narration.status == .playing }
+        state.narration.pause(.user)
+        state.moveChapter(by: 1)
+        try await wait { reader.chapterID == "\(edition):JHN:4" && !reader.isNavigating }
+        XCTAssertEqual(state.narration.chapterID, "\(edition):JHN:3", "Paused narration stays in its chapter")
+        XCTAssertEqual(state.narration.status, .paused(.user))
+    }
+
     // MARK: F4 · widget links
 
     @MainActor func testWidgetLinkRejectsNonexistentVerse() async throws {

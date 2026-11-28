@@ -57,10 +57,10 @@ struct ReaderCommands: Commands {
                 .keyboardShortcut("d", modifiers: .command)
                 .disabled(state?.acceptsReaderShortcuts != true || state?.reader.document == nil
                           || state?.reader.isSaving == true)
-                Button("Previous Chapter") { state?.reader.moveChapter(by: -1) }
+                Button("Previous Chapter") { state?.moveChapter(by: -1) }
                     .keyboardShortcut("[", modifiers: .command)
                     .disabled(state?.acceptsReaderShortcuts != true || state?.reader.hasAdjacentChapter(-1) != true)
-                Button("Next Chapter") { state?.reader.moveChapter(by: 1) }
+                Button("Next Chapter") { state?.moveChapter(by: 1) }
                     .keyboardShortcut("]", modifiers: .command)
                     .disabled(state?.acceptsReaderShortcuts != true || state?.reader.hasAdjacentChapter(1) != true)
             }

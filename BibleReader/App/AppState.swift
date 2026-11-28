@@ -100,6 +100,19 @@ final class AppState {
         narration.play(from: anchor, in: document.id)
     }
 
+    /// Previous/Next Chapter buttons and shortcuts. Read Aloud playing the chapter on screen
+    /// moves with it and starts the new chapter from its announcement (owner request,
+    /// 28 November 2026); paused narration, or narration of another chapter, stays where it is.
+    func moveChapter(by delta: Int) {
+        let narrating = narration.status == .playing || narration.status == .preparing
+        guard let index = reader.chapterID.flatMap({ reader.catalogIndex[$0] }),
+              reader.catalog.indices.contains(index + delta) else { return }
+        let target = reader.catalog[index + delta].id
+        let followsReader = narrating && narration.chapterID == reader.chapterID
+        reader.moveChapter(by: delta)
+        if followsReader { narration.play(from: nil, in: target) }
+    }
+
     /// The Read Aloud keyboard command and Magic Tap.
     func toggleReadAloud() {
         if narration.status.isActive { narration.togglePlayPause() } else { readCurrentChapterAloud() }
