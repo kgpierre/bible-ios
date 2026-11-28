@@ -503,12 +503,11 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
     }
 
     /// Lay out the chapter through this page's band so its line positions are exact, not
-    /// estimated, then show the band and cover the lines of other pages.
-    private func layoutPageWindow() {
-        guard let window = windowed, let manager = textLayoutManager, let content = manager.textContentManager else {
-            pageCovers.forEach { $0.isHidden = true }
-            return
-        }
+    /// estimated, and pin the page to it. Runs before the gutter pass, which places verse
+    /// numbers from these exact fragments (owner report, 28 November 2026: numbers placed from
+    /// estimated or unlaid fragments went missing on book-pose pages).
+    private func pinPageWindow() {
+        guard let window = windowed, let manager = textLayoutManager, let content = manager.textContentManager else { return }
         // Through the line after the page too, so the band's lower edge can sit in the gap before it.
         if !windowLaidOut, let length = map?.text.utf16.count,
            let end = content.location(content.documentRange.location, offsetBy: min(window.end + 1, length)),
@@ -516,8 +515,17 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
             manager.ensureLayout(for: range)
             windowLaidOut = true
             shownBand = measureShownBand(window)
+            guttersDirty = true
         }
         if super.contentOffset.y != window.top { super.contentOffset = CGPoint(x: 0, y: window.top) }
+    }
+
+    /// Show the band and cover the lines of other pages.
+    private func layoutPageWindow() {
+        guard let window = windowed else {
+            pageCovers.forEach { $0.isHidden = true }
+            return
+        }
         let band = shownBand ?? (window.top, window.bottom)
         let canvas = UIColor(resource: .readingCanvas)
         // Above the band: the lines of earlier pages (the first page has none; its title shows).
@@ -550,7 +558,11 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
 
     override func layoutSubviews() {
         let widthChanged = abs(lastWidth - bounds.width) > 0.5
-        if widthChanged { needsAnchorRestore = true; accessibilityNeedsUpdate = true; guttersDirty = true; narrationDirty = true; lastWidth = bounds.width }
+        if widthChanged {
+            needsAnchorRestore = true; accessibilityNeedsUpdate = true; guttersDirty = true; narrationDirty = true; lastWidth = bounds.width
+            // A page first laid out at a provisional width (a pager or fold resize) re-lays its band.
+            windowLaidOut = false; shownBand = nil
+        }
         let innerInset = paged ? max(0, pageInnerInset) : 0
         let column = min(max(0, bounds.width - 40 - innerInset), 640)
         let outer = max(20, (bounds.width - column - innerInset) / 2)
@@ -590,6 +602,7 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
             // Wait for attachment and layout before restoring native text-interaction focus.
             needsSelectionFocusRestore = !becomeFirstResponder()
         }
+        pinPageWindow()
         layoutGutters()
         layoutNarration()
         layoutPageWindow()
@@ -631,10 +644,19 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
 
     private func layoutGutters() {
         guard let manager = textLayoutManager, let content = manager.textContentManager, map != nil else { return }
-        let viewport = manager.textViewportLayoutController.viewportRange ?? content.documentRange
-        let lower = content.offset(from: content.documentRange.location, to: viewport.location)
-        let upper = content.offset(from: content.documentRange.location, to: viewport.endLocation)
-        let range = lower..<max(lower, upper)
+        // A book page numbers its own band, which `pinPageWindow` laid out exactly. The viewport
+        // controller's range can still describe the pre-pinned offset, or lag a fold resize.
+        let start: NSTextLocation, range: Range<Int>
+        if let window = windowed, let location = content.location(content.documentRange.location, offsetBy: window.start) {
+            start = location
+            range = window.start..<max(window.start, window.end)
+        } else {
+            let viewport = manager.textViewportLayoutController.viewportRange ?? content.documentRange
+            let lower = content.offset(from: content.documentRange.location, to: viewport.location)
+            let upper = content.offset(from: content.documentRange.location, to: viewport.endLocation)
+            start = viewport.location
+            range = lower..<max(lower, upper)
+        }
         // Labels live in content coordinates: scrolling within the same fragments moves them for free.
         if guttersDirty || gutterViewport != range {
             #if DEBUG
@@ -645,8 +667,9 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
             let font = gutterFont ?? scaledFont(size: wide ? 15 : 14, style: .caption1, weight: .medium)
             gutterFont = font
             var visible = Set<String>()
-            manager.enumerateTextLayoutFragments(from: viewport.location, options: []) { fragment in
+            manager.enumerateTextLayoutFragments(from: start, options: windowed == nil ? [] : [.ensuresLayout]) { fragment in
                 let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+                if self.windowed != nil, offset >= range.upperBound { return false }
                 guard let entry = self.entriesByOffset[offset], let line = fragment.textLineFragments.first else { return true }
                 let y = fragment.layoutFragmentFrame.minY + self.textContainerInset.top
                 if y > self.contentOffset.y + self.bounds.height + 100 { return false }
