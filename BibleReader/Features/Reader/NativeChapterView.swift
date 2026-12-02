@@ -237,6 +237,17 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
         return textRange(from: start, to: end)
     }
 
+    /// A hold on a verse number belongs to the verse selection alone: UIKit's text loupe, which
+    /// would otherwise select the word nearest the number and offer its menu for that word, waits
+    /// for this gesture to fail, and on a verse number it doesn't. Elsewhere the loupe is untouched.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === quickSelectionGesture, otherGestureRecognizer !== panGestureRecognizer,
+              selectedRange.length == 0 else { return false }
+        let point = gestureRecognizer.location(in: self)
+        return point.x < textContainerInset.left && verseRange(atGutter: point) != nil
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         otherGestureRecognizer !== panGestureRecognizer
