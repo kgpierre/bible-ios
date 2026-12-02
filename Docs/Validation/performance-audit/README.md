@@ -98,3 +98,58 @@ Findings 2 and 3 are now addressed; see [decision 0016](../../Decisions/0016-con
 - `the` at offset 50, 1,000, and 10,000: 29.3 ms (a re-rank, because other queries ran in between), then 3.8 and **3.2 ms**. The audit's figures were 18.8, 28.9, and 67.7 ms. The cached ranking holds only the latest query.
 
 The harness now seeds v3 rows, which include the chapter column, and records `annotations_reader_load_10000`, `annotations_full_decode_10000`, and `chapter_during_saved_10000` in place of the old whole-library load.
+
+## Third pass (1 December 2026)
+
+Owner request: benchmark, confirm nothing leaves the app (see [network audit](../network-audit/README.md)), and optimize. Xcode 27.2 (27B52), macOS 27.2.1. Same harness and flags as above (Release optimization with DEBUG hooks and testability).
+
+### Baseline, iPhone 18 Pro simulator, iOS 27.2
+
+Samples are in `2026-12-01-iphone-microbenchmarks.json` (milliseconds). Medians, with n=1 where only one sample exists:
+
+| Workload | Median |
+| --- | --- |
+| Store open (fresh) / bootstrap / first Psalm 119 decode | 9.3 / 2.4 / 1.5 ms |
+| Psalm 119 cached chapter | 0.03 ms |
+| Search: "the" / "and" / "love" / phrase (first query of each ~37–46 ms) | 2.1 / 1.8 / 1.5 / 1.5 ms |
+| "the" at offset 50 / 1,000 / 10,000 | 47.3 / 6.1 / 4.7 ms |
+| Position write | 1.1 ms |
+| Psalm 119 configure / layout at 390 pt | 2.4 / 7.4 ms |
+| Reader annotations, 10,000-item library | 3.2 ms |
+| Saved first resolution / cached, 10,000 items (off main) | 155 / 0.16 ms |
+| Adjacent page build / largest-type dark reflow / highlight all 176 verses | 8.2 / 7.9 / 7.8 ms |
+
+UI metrics: launch to first responsive frame **2.497 s** average (5 launches, RSD 1.5%); Psalm 119 scroll dragging-and-deceleration 2.570 s; physical memory 55.0 MB, peak 57.6 MB; CPU time over the four-swipe interaction 2.41 s.
+
+Data, rendering, and search paths remain well inside the AGENTS.md goals. Launch is the outlier.
+
+### Launch profile
+
+Instruments Time Profiler traces of launch (iOS 27.0 simulator, Release build). On the main thread up to the first laid-out Scripture, about 1,000 of ~1,300 samples (1 ms each) were dyld preparing the simulator runtime's system frameworks; the app embeds no frameworks (GRDB is static) and links only system libraries. That cost is far lower on device, where the dyld shared cache applies, so the simulator's 2.5 s should not be read as device launch time. Of the remainder, SwiftUI's first commit and Swift runtime metadata dominate; app code accounted for tens of milliseconds.
+
+Two app-side delays were found between `Reader load` and `First Scripture laid out`:
+
+1. The store opened only after the first frame committed, and its detached task waited about 135 ms for a thread while SwiftUI built that frame.
+2. On compact width, the Saved and Search navigation stacks (lists, search field, navigation bars) were built and laid out in the first frame, hidden behind Read.
+
+### Changes (`787a2dc`)
+
+- `StoreLocation.beginOpening()` runs from `BibleReaderApp.init()`, so the store opens while SwiftUI builds the first frame; the first `open()` takes that task, later calls open afresh, and failures surface exactly as before.
+- Compact Saved and Search are built on first visit and then kept, so their scroll, filter, and query state survive switching as before.
+
+### Measured effect
+
+Interleaved Time Profiler launches with [`launch-ab/launchab.sh`](launch-ab/launchab.sh), iOS 27.0 simulator, Release builds, two rounds of three launches per build. The baseline's first launch after install (4.2 s, a cold-cache outlier) is excluded, leaving five baseline and six changed launches:
+
+| | Process start → first Scripture | Reader load → first Scripture |
+| --- | --- | --- |
+| Before | 1,656–1,721 ms, median 1,677 ms | 199–235 ms, median 211 ms |
+| After | 1,539–1,666 ms, median 1,590 ms | 122–163 ms, median 137 ms |
+
+About 88 ms (5%) faster to first Scripture. An earlier round with only the early store open showed no clear change in time to first Scripture, so most of the gain is from item 2. With the early open, the bootstrap finishes about 4 ms after `Reader load` begins instead of about 140 ms. The reader still waits on main-thread first-frame work, which is now mostly system. Traced launches run slower than untraced ones, and these are simulator figures; device confirmation remains open.
+
+Not changed, by judgment: neighbouring chapter pages are already prepared after the first page, one per main-actor turn; Read Aloud's launch setup (voice catalog, synthesizers, Now Playing) cost about 4–8 ms of main thread in traces, too little to justify restructuring.
+
+### Functional checks
+
+The full `BibleReader` scheme ran on the iOS 27.0 simulator with these changes (281 tests: 256 passed, 24 skipped, 1 failed). The failure, `testHoldingVerseNumberSelectsTheWholeVerse`, also failed on the previous commit and is fixed in `21a9359`: UIKit's text loupe engaged on the same touch and offered its menu for the nearest word. The loupe now waits for the verse-number hold. That test passed 6/6 on iOS 27.0, and seven selection, highlight, and Read Aloud from Here tests passed on both iOS 27.0 and 27.2.
