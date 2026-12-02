@@ -19,6 +19,9 @@ struct AppRootView: View {
     @State private var panelSourceFrames: [PanelSource: CGRect] = [:]
     /// The system tab bar's bottom edge and the passage capsule's, in window coordinates.
     @State private var tabBarBottom: CGFloat?
+    /// Compact destinations shown so far. Saved and Search are built on first visit, not at launch,
+    /// so the first frame lays out only the reader; once built they stay, keeping their state.
+    @State private var openedDestinations: Set<AppDestination> = []
     @State private var passageBottom: CGFloat = 0
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
@@ -142,18 +145,23 @@ struct AppRootView: View {
                     .toolbar { readerToolbar(rail: false) }
             }
             .destination(.read, selected: state.destination)
-            NavigationStack {
-                SavedView(state: state)
-            }
-            .destination(.saved, selected: state.destination)
-            NavigationStack {
-                SearchView(state: state.search, active: state.destination == .search) { passage in
-                    state.reader.openPassage(passage)
-                    state.destination = .read
+            if hasOpened(.saved) {
+                NavigationStack {
+                    SavedView(state: state)
                 }
+                .destination(.saved, selected: state.destination)
             }
-            .destination(.search, selected: state.destination)
+            if hasOpened(.search) {
+                NavigationStack {
+                    SearchView(state: state.search, active: state.destination == .search) { passage in
+                        state.reader.openPassage(passage)
+                        state.destination = .read
+                    }
+                }
+                .destination(.search, selected: state.destination)
+            }
         }
+        .onChange(of: state.destination, initial: true) { _, destination in openedDestinations.insert(destination) }
         .background(Color(.readingCanvas).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CompactReaderNavigation(state: state)
@@ -164,6 +172,10 @@ struct AppRootView: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { compactChromeTop = $0 }
         }
+    }
+
+    private func hasOpened(_ destination: AppDestination) -> Bool {
+        state.destination == destination || openedDestinations.contains(destination)
     }
 
     private var usesWideLayout: Bool {

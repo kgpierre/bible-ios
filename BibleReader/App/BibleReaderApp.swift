@@ -3,7 +3,10 @@ import SwiftUI
 @main
 struct BibleReaderApp: App {
     @State private var tips = TipStore()
-    init() { NavigationTitleStyle.apply() }
+    init() {
+        StoreLocation.beginOpening()
+        NavigationTitleStyle.apply()
+    }
 
     var body: some Scene {
         WindowGroup {

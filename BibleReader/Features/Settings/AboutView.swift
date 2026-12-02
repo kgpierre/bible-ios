@@ -10,11 +10,16 @@ enum AppInfo {
     static let grdbURL = URL(string: "https://github.com/groue/GRDB.swift")!
     static let privacyPolicyURL = URL(string: "https://kpierre.dev/bible/privacy-policy/")!
 
+    /// "Version 1.0" in release builds; development builds add the build number, "Version 1.0 (10)".
     static var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        #if DEBUG
         let build = info?["CFBundleVersion"] as? String ?? "1"
         return String(localized: "Version \(short) (\(build))")
+        #else
+        return String(localized: "Version \(short)")
+        #endif
     }
 }
 
