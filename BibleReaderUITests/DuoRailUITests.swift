@@ -67,7 +67,7 @@ final class DuoRailUITests: XCTestCase {
     func testReadAloudSharesThePassageCapsule() throws {
         let app = try launch("JHN:3", fakeSpeech: true)
         app.buttons["More"].firstMatch.tap()
-        let item = app.buttons["Read Chapter Aloud"].firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Read Chapter Aloud", "passagePlayButton")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 3))
         item.tap()
         let player = app.descendants(matching: .any)["narrationMiniPlayer"].firstMatch

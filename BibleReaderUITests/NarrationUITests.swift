@@ -6,6 +6,21 @@ final class NarrationUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
     @MainActor
+    func testPassageCapsulePlayStartsReadAloud() throws {
+        let app = application()
+        app.launch()
+        XCTAssertTrue(reader(app).waitForExistence(timeout: 10))
+        let play = app.buttons["passagePlayButton"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        play.tap()
+        // The player takes the play button's place in the capsule.
+        XCTAssertTrue(element(app, "narrationMiniPlayer").waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForDisappearance(play, timeout: 3))
+        app.buttons["narrationStop"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 3))
+    }
+
+    @MainActor
     func testReadChapterAloudFromMoreThenPauseResumeAndStop() throws {
         let app = application()
         app.launch()
@@ -50,7 +65,7 @@ final class NarrationUITests: XCTestCase {
         app.buttons["narrationStop"].tap()
         XCTAssertTrue(waitForDisappearance(player, timeout: 3))
         app.buttons["More"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Read Chapter Aloud"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Read Chapter Aloud", "passagePlayButton")).firstMatch.waitForExistence(timeout: 3))
     }
 
     @MainActor
@@ -192,12 +207,13 @@ final class NarrationUITests: XCTestCase {
         app.buttons["narrationMenu"].tap()
         app.buttons["Read Aloud Settings…"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Read Aloud"].waitForExistence(timeout: 5))
-        // With only basic voices (the simulator), the checklist steps can be ticked off.
-        let step = app.buttons["voiceGuideStep-0"]
+        // With only basic voices (the simulator), the download steps start open and collapse.
+        let step = element(app, "voiceGuideStep-0")
         if step.waitForExistence(timeout: 2) {
-            XCTAssertEqual(step.value as? String, "Not done")
-            step.tap()
-            XCTAssertEqual(step.value as? String, "Done")
+            app.buttons["voiceGuideToggle"].tap()
+            XCTAssertTrue(waitForDisappearance(step, timeout: 3))
+            app.buttons["voiceGuideToggle"].tap()
+            XCTAssertTrue(step.waitForExistence(timeout: 3))
         }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Read Aloud settings"
@@ -218,7 +234,7 @@ final class NarrationUITests: XCTestCase {
         let more = app.buttons["More"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         more.tap()
-        let item = app.buttons["Read Chapter Aloud"].firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Read Chapter Aloud", "passagePlayButton")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 3))
         item.tap()
     }

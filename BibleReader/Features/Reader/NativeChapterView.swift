@@ -113,6 +113,8 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
     /// dismissal asks for its target; an empty selection's rect is the document origin, which sent
     /// the menu flying to the top-left corner as it faded (owner report, 7 November 2026).
     private var quickMenuTarget: CGRect = .null
+    /// A hold on a verse number is in progress or just ended (its release reaches a note marker too).
+    private var heldVerseNumber = false
     private let chapterContent: NSTextContentStorage
     private var gutterWidth: CGFloat { wide ? 40 : 36 }
     /// The words being read aloud (0023). Drawn in views beside the text, never in `textStorage`,
@@ -213,9 +215,26 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
         guard selectedRange.length == 0, !UIAccessibility.isVoiceOverRunning,
               !isDecelerating, !isDragging else { return false }
         let point = gestureRecognizer.location(in: self)
-        guard point.x >= textContainerInset.left, point.y >= textContainerInset.top,
-              self.point(inside: point, with: nil) else { return false }
+        guard point.y >= textContainerInset.top, self.point(inside: point, with: nil) else { return false }
+        if point.x < textContainerInset.left { return verseRange(atGutter: point) != nil }
         return wordRange(at: point) != nil
+    }
+
+    /// Holding a verse number selects its verse (owner request, 1 December 2026), so the same
+    /// menu offers Read Aloud from Here, Copy, Highlight, Bookmark, and Share for the whole verse.
+    /// A book page selects only the part of the verse on that page.
+    private func verseRange(atGutter point: CGPoint) -> UITextRange? {
+        guard let map, point.x < textContainerInset.left else { return nil }
+        let hit = visibleGutterIDs.compactMap { id -> (id: String, distance: CGFloat)? in
+            guard let label = gutterLabels[id], !label.isHidden else { return nil }
+            let target = CGRect(x: 0, y: label.frame.minY - 12, width: textContainerInset.left, height: label.frame.height + 24)
+            return target.contains(point) ? (id, abs(label.frame.midY - point.y)) : nil
+        }.min { $0.distance < $1.distance }
+        guard let id = hit?.id, var range = map.entries.first(where: { $0.verse.id == id })?.range else { return nil }
+        if let page = pageRange { range = NSIntersectionRange(range, page) }
+        guard range.length > 0, let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: range.length) else { return nil }
+        return textRange(from: start, to: end)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -237,11 +256,15 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
     @objc private func beginWordSelection(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
-            guard let range = wordRange(at: gesture.location(in: self)) else { return }
+            let point = gesture.location(in: self)
+            heldVerseNumber = point.x < textContainerInset.left
+            guard let range = heldVerseNumber ? verseRange(atGutter: point) : wordRange(at: point) else { return }
             becomeFirstResponder()
             selectedTextRange = range
-        case .ended:
-            guard let range = selectedTextRange, !range.isEmpty else { return }
+        case .ended, .cancelled, .failed:
+            // The marker's touch-up arrives during this same touch end; clear the hold after it.
+            if heldVerseNumber { Task { @MainActor [weak self] in self?.heldVerseNumber = false } }
+            guard gesture.state == .ended, let range = selectedTextRange, !range.isEmpty else { return }
             let rect = firstRect(for: range)
             quickMenuTarget = rect.insetBy(dx: -8, dy: -16)
             let configuration = UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: rect.midX, y: rect.minY))
@@ -742,7 +765,11 @@ final class ChapterTextView: UITextView, UITextViewDelegate, UIGestureRecognizer
         let button = UIButton(type: .custom)
         // Assistive technologies reach notes through the verse element's "Show notes" action.
         button.isAccessibilityElement = false
-        button.addAction(UIAction { [weak self] _ in self?.showNotes(verseID: verseID) }, for: .touchUpInside)
+        button.addAction(UIAction { [weak self] _ in
+            // Releasing a verse-number hold selects the verse; it must not also open its notes.
+            guard let self, !self.heldVerseNumber else { return }
+            self.showNotes(verseID: verseID)
+        }, for: .touchUpInside)
         addSubview(dot)
         addSubview(button)
         let marker = (dot: dot, button: button)

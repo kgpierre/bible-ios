@@ -17,6 +17,9 @@ struct AppRootView: View {
     /// The Appearance and Summary toolbar buttons' frames in global coordinates, so their popovers
     /// point at the buttons wherever the system places the trailing group.
     @State private var panelSourceFrames: [PanelSource: CGRect] = [:]
+    /// The system tab bar's bottom edge and the passage capsule's, in window coordinates.
+    @State private var tabBarBottom: CGFloat?
+    @State private var passageBottom: CGFloat = 0
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -47,7 +50,7 @@ struct AppRootView: View {
         .background { HingeProbe { state.hasHinge = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
         .background { VerticalBarProbe { hasVerticalBar = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
         .onChange(of: undoManager, initial: true) { _, manager in state.reader.connectUndoManager(manager) }
-        .preferredColorScheme(state.appearance.colorScheme)
+        .background { WindowInterfaceStyle(scheme: state.appearance.colorScheme).frame(width: 0, height: 0).accessibilityHidden(true) }
         .onChange(of: state.preferences.typography, initial: true) { _, typography in state.reader.typography = typography }
         .onChange(of: scenePhase) { _, phase in
             // Read Aloud keeps playing in the background (audio background mode, plan §9.4).
@@ -86,9 +89,9 @@ struct AppRootView: View {
             else { compactLayout }
         }
         .background(Color(.readingCanvas))
+        .saveConfirmationToast(state.reader)
         .sheet(item: Binding(get: { state.reader.notesRequest }, set: { state.reader.notesRequest = $0 })) { request in
             SourceNotesView(request: request)
-                .preferredColorScheme(state.preferences.theme.colorScheme)
         }
         .sheet(item: $state.cardsRequest) { request in
             CardsSheet(request: request, model: state.cards) { state.cardsRequest = nil }
@@ -198,8 +201,16 @@ struct AppRootView: View {
                                 // (owner request, 8 November 2026).
                                 .frame(maxWidth: regularTrailingHalf, alignment: isTabletop ? .center : .trailing)
                                 .frame(maxWidth: .infinity, alignment: isTabletop ? .center : .trailing)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: {
+                                    // The global frame already includes the offset applied below;
+                                    // remove it, or the alignment feeds back on itself.
+                                    passageBottom = $0 - verticalBarAlignment
+                                }
                                 .padding(.horizontal, wide ? 20 : 16)
                                 .padding(.bottom, wide ? 12 : 8)
+                                // Beside the Duo's vertical tab bar, its bottom edge lines up with
+                                // the bar's (owner request, 1 December 2026).
+                                .offset(y: verticalBarAlignment)
                         }
                 }
             }
@@ -226,6 +237,7 @@ struct AppRootView: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
+        .background { TabBarBottomProbe { tabBarBottom = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { regularWidth = $0.width; regularHeight = $0.height }
         .tint(Color(.accent))
     }
@@ -239,6 +251,13 @@ struct AppRootView: View {
                                 openSettings: { state.isReadAloudSettingsPresented = true })
                 .frame(maxWidth: regularPlayerMaxWidth)
         }
+    }
+
+    /// How far to move the passage capsule so its bottom meets the vertical tab bar's. Bounded, so
+    /// a stale measurement during a fold or rotation can't throw it off screen.
+    private var verticalBarAlignment: CGFloat {
+        guard hasVerticalBar, !isTabletop, let tabBarBottom, passageBottom > 0 else { return 0 }
+        return min(max(tabBarBottom - passageBottom, -48), 48)
     }
 
     /// The trailing half of the window, less the controls' 20-point margin.
@@ -433,11 +452,15 @@ struct AppRootView: View {
     }
 
     private func readerPanels(wide: Bool, in proxy: GeometryProxy) -> some View {
-        let vertical = wide && hasVerticalBar
-        // A vertical toolbar column: point right at it, at the height of its first controls. A top
-        // toolbar: point up at the button from just below it.
+        // Any layout with the system's vertical bar, not only wide ones: the Duo's inner display in
+        // landscape is compact in height, so it isn't `wide`, yet its controls are in the vertical
+        // column. Treating it as a top toolbar aimed panels at the window's top corner (owner report,
+        // 1 December 2026).
+        let vertical = hasVerticalBar
+        // A vertical toolbar column: point right at the button, level with it. A top toolbar: point
+        // up at the button from just below it.
         let edge: Edge = vertical ? .trailing : .top
-        let width = panelWidth(wide: wide)
+        let width = panelWidth(wide: wide || vertical)
         return ZStack {
             panelAnchor
                 .popover(isPresented: $state.isAppearancePresented, arrowEdge: edge) {
@@ -479,12 +502,16 @@ struct AppRootView: View {
         Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
     }
 
-    /// Just below the measured toolbar button in a top toolbar. The system doesn't always put the
-    /// trailing group at the window's edge (the unfolded Duo leaves room for its status area), so a
-    /// fixed corner pointed past the buttons. Without a measurement, and in the Duo's vertical
-    /// column, keep the earlier fixed anchors.
+    /// Beside the measured button in the vertical column, or just below it in a top toolbar. The
+    /// system doesn't always put the trailing group at the window's edge (the unfolded Duo leaves
+    /// room for its status area), so a fixed corner pointed past the buttons. Without a
+    /// measurement, keep the earlier fixed anchors.
     private func panelAnchorPoint(_ source: PanelSource, vertical: Bool, in proxy: GeometryProxy) -> CGPoint {
         let bounds = proxy.frame(in: .global)
+        if vertical, let button = panelSourceFrames[source], !button.isEmpty,
+           button.midY > bounds.minY, button.midY < bounds.maxY {
+            return CGPoint(x: bounds.width - 0.5, y: button.midY - bounds.minY)
+        }
         if !vertical, let button = panelSourceFrames[source], !button.isEmpty {
             return CGPoint(x: min(max(button.midX - bounds.minX, 0.5), bounds.width - 0.5),
                            y: max(button.maxY - bounds.minY, 0.5))
@@ -534,7 +561,8 @@ struct AppRootView: View {
         Button {
             Task { await state.reader.setCurrentChapterSaved(!saved) }
         } label: {
-            ToolbarGlyph(systemName: saved ? "bookmark.fill" : "bookmark")
+            ToolbarGlyph(systemName: saved ? "text.badge.checkmark" : "text.badge.plus")
+                .contentTransition(.symbolEffect(.replace))
         }
         .accessibilityLabel(saved ? "Remove Saved Chapter" : "Save Chapter")
         .accessibilityIdentifier("saveChapterButton")

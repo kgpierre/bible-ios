@@ -104,6 +104,8 @@ final class ReaderState {
     var notesRequest: SourceNotesRequest?
     @ObservationIgnored private var cueTask: Task<Void, Never>?
     var canUndo = false
+    /// Set only after a save, removal, or bookmark change has committed to the store; the toast reads it.
+    var saveConfirmation: SaveConfirmation?
     /// The most recent undoable change's name, for menu titles such as "Undo Highlight".
     var undoActionName: String?
     @ObservationIgnored weak var systemUndoManager: UndoManager?
@@ -426,6 +428,8 @@ final class ReaderState {
             apply(change)
             recordUndo(.exact(change), name: Self.undoName(color: color, bookmarkAction: bookmarkAction))
             savedRevision += 1
+            confirm(bookmarkAction != nil ? (bookmarkAction == true ? .bookmarkAdded : .bookmarkRemoved)
+                                          : (color == nil ? .highlightRemoved : .highlighted))
             annotationRetry = nil
         } catch {
             if let pending { apply(pending, reversed: true) }
@@ -452,6 +456,7 @@ final class ReaderState {
             applyChapter(change.after != nil, chapterID)
             if change.before != change.after {
                 recordUndo(.chapter(change), name: saved ? String(localized: "Save Chapter") : String(localized: "Remove Saved Chapter"))
+                confirm(saved ? .chapterSaved : .chapterRemoved)
             }
             savedRevision += 1
             annotationRetry = nil
@@ -574,6 +579,13 @@ final class ReaderState {
     /// Session Undo keeps the most recent edits only. Each entry retains before/after records,
     /// so an uncapped history grows for as long as the app stays open.
     static let undoLimit = 100
+
+    /// Publishes completed-save feedback and announces it to VoiceOver. Call only after the commit.
+    private func confirm(_ kind: SaveConfirmation.Kind) {
+        let confirmation = SaveConfirmation(kind: kind, canUndo: true)
+        saveConfirmation = confirmation
+        AccessibilityNotification.Announcement(confirmation.message).post()
+    }
 
     private func recordUndo(_ change: ReaderAnnotationChange, name: String) {
         undoHistory.append(change)

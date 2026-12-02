@@ -14,7 +14,11 @@ struct NarrationMiniPlayer: View {
     var embedded = false
     let showReference: () -> Void
     let openSettings: () -> Void
+    /// Identifies the player's glass in its container, so it can bud out of (and melt back into)
+    /// neighboring glass as Read Aloud starts and stops.
+    var glassNamespace: Namespace.ID?
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Icons stop growing here, like system bar items; Large Content Viewer shows them enlarged.
     private static let iconSizeLimit = DynamicTypeSize.xxxLarge
 
@@ -29,6 +33,7 @@ struct NarrationMiniPlayer: View {
                 }
                 .padding(12)
                 .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                .modifier(PlayerGlassID(namespace: glassNamespace, reduceMotion: reduceMotion))
             } else if embedded {
                 Group {
                     if collapsed {
@@ -50,11 +55,13 @@ struct NarrationMiniPlayer: View {
                     .padding(.horizontal, 6)
                     .frame(minHeight: 52)
                     .glassEffect(.regular, in: .capsule)
+                    .modifier(PlayerGlassID(namespace: glassNamespace, reduceMotion: reduceMotion))
             } else {
                 HStack(spacing: 2) { referenceButton; Spacer(minLength: 0); controls; menu }
                     .padding(.horizontal, 6)
                     .frame(minHeight: 52)
                     .glassEffect(.regular, in: .capsule)
+                    .modifier(PlayerGlassID(namespace: glassNamespace, reduceMotion: reduceMotion))
             }
         }
         .foregroundStyle(Color(.readingPrimary))
@@ -175,6 +182,22 @@ struct NarrationMiniPlayer: View {
         .accessibilityLabel(title)
         .accessibilityIdentifier(id)
         .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+    }
+}
+
+/// A glass identity with a matched-geometry transition, so the player morphs out of nearby glass
+/// in the same container; a plain appearance with Reduce Motion.
+private struct PlayerGlassID: ViewModifier {
+    let namespace: Namespace.ID?
+    let reduceMotion: Bool
+    func body(content: Content) -> some View {
+        if let namespace {
+            content
+                .glassEffectID("narrationPlayer", in: namespace)
+                .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
+        } else {
+            content
+        }
     }
 }
 

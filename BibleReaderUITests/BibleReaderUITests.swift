@@ -29,6 +29,25 @@ final class BibleReaderUITests: XCTestCase {
     }
 
     @MainActor
+    func testHoldingVerseNumberSelectsTheWholeVerse() throws {
+        let app = testApplication()
+        app.launch()
+        let reader = app.textViews["chapterText"]
+        XCTAssertTrue(reader.waitForExistence(timeout: 10))
+        let first = reader.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "There was a man")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        // The verse number sits in the gutter just before the verse's first line.
+        first.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -12, dy: 10)).press(forDuration: 0.6)
+        XCTAssertTrue(app.menuItems["Yellow"].waitForExistence(timeout: 5))
+        capture(app, name: "Verse number hold menu")
+        app.menuItems["Yellow"].tap()
+        destination(app, "Saved").tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "savedItem-")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("a ruler of the Jews"), "The whole verse was saved, not one word: \(row.label)")
+    }
+
+    @MainActor
     func testSavedFiltersDeletionUndoAndReturnToReader() throws {
         let app = testApplication()
         app.launch()
@@ -843,9 +862,14 @@ final class BibleReaderUITests: XCTestCase {
         try requireCompactWidth(app)
         XCTAssertTrue(app.buttons["appearanceButton"].waitForExistence(timeout: 10))
         app.buttons["appearanceButton"].tap()
+        // The live preview card sits above the controls; open the sheet fully so they're on screen.
+        let title = app.navigationBars["Appearance"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.swipeUp()
         app.buttons["readingFacePicker"].tap()
         app.buttons["System Sans"].tap()
         let size = app.sliders["readingSizeSlider"]
+        XCTAssertTrue(size.isHittable)
         XCTAssertEqual(size.value as? String, "Default")
         size.adjust(toNormalizedSliderPosition: 0.6)
         let chosenSize = size.value as? String
@@ -1003,7 +1027,7 @@ final class BibleReaderUITests: XCTestCase {
         XCTAssertTrue(app.textViews["chapterText"].waitForExistence(timeout: 10))
         app.buttons["More"].tap()
         app.buttons["About Bible"].tap()
-        XCTAssertTrue(app.staticTexts["Bible"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["About Quiet KJV Bible"].waitForExistence(timeout: 5))
         // Optional support is available without changing any free reader features.
         XCTAssertTrue(app.buttons["supportDevelopmentButton"].exists)
         // iOS 26 exposes the credit as a different element type than iOS 27.

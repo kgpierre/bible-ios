@@ -1,21 +1,20 @@
 import SwiftUI
 
-/// A checklist for downloading a natural voice (owner request, 7 November 2026). Apps can't download
-/// voices or open that screen, so each step is guidance the reader can tick off; the last step
-/// completes on its own when a new Enhanced or Premium voice arrives.
+/// Numbered steps for downloading a natural voice (owner request, 7 November 2026). Apps can't
+/// download voices or open that screen, so the steps are guidance; the last one shows a checkmark
+/// when a new Enhanced or Premium voice arrives, and offers to use it.
 struct NarrationVoiceGuide: View {
     let narration: NarrationController
-    @State private var done: Set<Step> = []
 
     enum Step: Int, CaseIterable, Identifiable {
         case accessibility, speech, choose, download
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
-            case .accessibility: "Open Settings, then Accessibility"
-            case .speech: "Tap VoiceOver, then Speech, then Voice"
-            case .choose: "Choose English, then a voice like Ava or Zoe"
-            case .download: "Download its Premium or Enhanced version"
+            case .accessibility: "Open **Settings** › **Accessibility**"
+            case .speech: "Tap **VoiceOver** › **Speech** › **Voice**"
+            case .choose: "Choose **English**, then a voice like **Ava** or **Zoe**"
+            case .download: "Download its **Enhanced** or **Premium** version"
             }
         }
     }
@@ -26,29 +25,38 @@ struct NarrationVoiceGuide: View {
     }
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Step.allCases) { step in
-                let checked = step == .download ? naturalVoice != nil : done.contains(step)
-                Button {
-                    guard step != .download else { return }
-                    if done.contains(step) { done.remove(step) } else { done.insert(step) }
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(checked ? Color(.accent) : Color(.readingSecondary))
-                            .contentTransition(.symbolEffect(.replace))
-                            .accessibilityHidden(true)
-                        Text(step.title)
-                            .foregroundStyle(Color(.readingPrimary))
-                            .strikethrough(checked && step != .download, color: Color(.readingSecondary))
-                        Spacer(minLength: 0)
+                let isLast = step == Step.allCases.last
+                let done = step == .download && naturalVoice != nil
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(spacing: 4) {
+                        ZStack {
+                            Circle().fill(Color(.accent).opacity(0.10))
+                            if done {
+                                Image(systemName: "checkmark").font(.caption.weight(.bold))
+                            } else {
+                                Text(verbatim: "\(step.rawValue + 1)").font(.footnote.weight(.semibold)).monospacedDigit()
+                            }
+                        }
+                        .foregroundStyle(Color(.accent))
+                        .frame(width: 26, height: 26)
+                        if !isLast {
+                            Capsule().fill(Color(.accent).opacity(0.28)).frame(width: 1.5).frame(minHeight: 8)
+                        }
                     }
-                    .contentShape(.rect)
+                    .accessibilityHidden(true)
+                    Text(step.title)
+                        .font(.subheadline)
+                        .foregroundStyle(Color(.readingPrimary))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
+                        .padding(.bottom, isLast ? 0 : 14)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .disabled(step == .download)
-                .accessibilityValue(checked ? String(localized: "Done") : String(localized: "Not done"))
-                .accessibilityHint(step == .download ? "Completes when the voice finishes downloading" : "Marks this step done")
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text("Step \(step.rawValue + 1): ") + Text(step.title))
+                .accessibilityValue(done ? String(localized: "Done") : "")
                 .accessibilityIdentifier("voiceGuideStep-\(step.rawValue)")
             }
             if let voice = naturalVoice {
@@ -56,15 +64,12 @@ struct NarrationVoiceGuide: View {
                 Button(selected ? "Using \(voice.name) (\(voice.quality.title))" : "Use \(voice.name) (\(voice.quality.title))") {
                     narration.preferences.voiceID = voice.id
                 }
+                .buttonStyle(.bordered)
                 .disabled(selected)
+                .padding(.top, 14)
                 .accessibilityIdentifier("voiceGuideUseVoice")
             }
-        } header: {
-            Text("Get More Natural Voices")
-        } footer: {
-            Text("You don’t need to turn VoiceOver on. Downloaded voices work in every app, and new ones appear here when they finish.")
         }
-        .animation(.default, value: done)
         .animation(.default, value: naturalVoice?.id)
     }
 }

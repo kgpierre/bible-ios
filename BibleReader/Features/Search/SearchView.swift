@@ -40,13 +40,9 @@ struct SearchView: View {
     @ViewBuilder private var results: some View {
         switch state.status {
         case .idle:
-            ContentUnavailableView {
-                Label("Search the Bible", systemImage: "magnifyingglass")
-            } description: {
-                Text("Search a reference like John 3:16, or a word or phrase in the King James Version. Use quotation marks for an exact phrase.")
-            }
-            .padding(.top, 40)
-            .accessibilityIdentifier("searchGuidance")
+            SearchIntro { state.query = $0 }
+                .padding(.top, 40)
+                .accessibilityIdentifier("searchGuidance")
         case .loading:
             ProgressView("Searching…").frame(maxWidth: .infinity).padding(.top,30)
         case .failed:
@@ -71,7 +67,9 @@ struct SearchView: View {
             case .results(let page):
                 if let book = page.book {
                     BookShortcutRow(book: book) { focused = false; open(book.passage) }
-                    Divider()
+                        .padding(.horizontal, 16)
+                        .background(Color(.cardSurface), in: .rect(cornerRadius: 22))
+                        .padding(.bottom, 8)
                 }
                 if page.total == 0 {
                     ContentUnavailableView {
@@ -85,6 +83,7 @@ struct SearchView: View {
                     Text("^[\(page.total) verse](inflect: true) · King James Version")
                         .font(.caption).foregroundStyle(Color(.readingSecondary)).padding(.vertical,12)
                         .accessibilityIdentifier("searchCount")
+                    LazyVStack(spacing: 0) {
                     ForEach(page.hits) { hit in
                         Button {
                             state.selectedID = hit.id
@@ -92,7 +91,7 @@ struct SearchView: View {
                             open(ResolvedPassage(chapterID: hit.chapterID,verseIDs: [hit.id],reference: hit.reference,preview: hit.plainExcerpt))
                         } label: { SearchResultRow(hit: hit) }
                         .buttonStyle(.plain)
-                        .background(state.selectedID == hit.id ? Color(.accent).opacity(0.08) : Color.clear)
+                        .background(state.selectedID == hit.id ? Color(.accent).opacity(0.08) : Color(.cardSurface))
                         .accessibilityIdentifier("search-hit-\(hit.id)")
                         .accessibilityAddTraits(state.selectedID == hit.id ? .isSelected : [])
                         .id(hit.id)
@@ -102,8 +101,12 @@ struct SearchView: View {
                                 Task { await state.loadMore() }
                             }
                         }
-                        Divider()
+                        if hit.id != page.hits.last?.id {
+                            Rectangle().fill(Color(.cardHairline)).frame(height: 0.5).padding(.leading, 16)
+                        }
                     }
+                    }
+                    .clipShape(.rect(cornerRadius: 22))
                     if page.hasMore {
                         if state.pageError {
                             Button("Retry Loading Results") { Task { await state.loadMore() } }
@@ -135,7 +138,7 @@ private struct SearchResultRow: View {
             var run = AttributedString(part.text)
             if part.isMatch {
                 run.font = .system(size: excerptSize,weight: .semibold,design: .serif)
-                run.backgroundColor = Color(.accent).opacity(0.12)
+                run.backgroundColor = Color(.accent).opacity(0.18)
             }
             result.append(run)
         }
@@ -148,6 +151,7 @@ private struct SearchResultRow: View {
                 .foregroundStyle(Color(.readingPrimary))
         }
         .frame(maxWidth: .infinity,alignment: .leading)
+        .padding(.horizontal,16)
         .padding(.vertical,14)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -188,5 +192,78 @@ struct ReferenceResult: View {
             }
         }
         .padding(.vertical,12)
+    }
+}
+
+/// The idle state: guidance plus tappable example queries. The examples are search inputs, not Scripture.
+private struct SearchIntro: View {
+    let choose: (String) -> Void
+    private let examples = ["John 3:16", "Psalm 23", "grace", "“let there be light”"]
+    var body: some View {
+        VStack(spacing: 0) {
+            Image(systemName: "text.magnifyingglass")
+                .font(.system(size: 32, weight: .regular)).imageScale(.large)
+                .foregroundStyle(Color(.accent))
+                .frame(width: 72, height: 72)
+                .background(Color(.accent).opacity(0.10), in: .circle)
+                .accessibilityHidden(true)
+            Text("Search the Bible")
+                .font(.system(.title2, design: .serif, weight: .semibold))
+                .padding(.top, 18)
+                .accessibilityAddTraits(.isHeader)
+            Text("Find a passage by reference, or any word or phrase in the King James Version.")
+                .font(.subheadline).foregroundStyle(Color(.readingSecondary))
+                .multilineTextAlignment(.center).padding(.top, 8)
+            FlowLayout(spacing: 8) {
+                ForEach(examples, id: \.self) { example in
+                    Button(example) { choose(example) }
+                        .font(.subheadline).foregroundStyle(Color(.readingPrimary))
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(Color(.cardSurface), in: .capsule)
+                        .overlay { Capsule().strokeBorder(Color(.cardHairline), lineWidth: 0.5) }
+                        .contentShape(.capsule)
+                }
+            }
+            .padding(.top, 22)
+            Text("Use quotation marks to match an exact phrase.")
+                .font(.footnote).foregroundStyle(Color(.readingSecondary)).padding(.top, 14)
+        }
+        .frame(maxWidth: 340)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Wraps centered chips onto as many rows as the width and type size require.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [[Int]] {
+        var rows: [[Int]] = [[]], x: CGFloat = 0
+        for index in subviews.indices {
+            let w = subviews[index].sizeThatFits(.unspecified).width
+            if x > 0, x + w > width { rows.append([]); x = 0 }
+            rows[rows.count - 1].append(index); x += w + spacing
+        }
+        return rows
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        let grouped = rows(subviews, width: width)
+        let height = grouped.reduce(CGFloat(0)) { total, row in
+            total + (row.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0)
+        } + spacing * CGFloat(max(grouped.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            let sizes = row.map { subviews[$0].sizeThatFits(.unspecified) }
+            let total = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(row.count - 1, 0))
+            var x = bounds.midX - min(total, bounds.width) / 2
+            for (offset, index) in row.enumerated() {
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[offset]))
+                x += sizes[offset].width + spacing
+            }
+            y += (sizes.map(\.height).max() ?? 0) + spacing
+        }
     }
 }

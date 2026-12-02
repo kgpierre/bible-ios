@@ -74,6 +74,24 @@ struct SavedView: View {
     private var list: some View {
         List {
             Section {
+                Text("Saved")
+                    .font(.system(.largeTitle, design: .serif, weight: .bold))
+                    .foregroundStyle(Color(.readingPrimary))
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                if !dynamicType.isAccessibilitySize {
+                    Picker("Show", selection: $state.savedFilter) {
+                        ForEach(SavedFilter.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("savedFilterSegments")
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+                }
                 if let error = state.reader.savedError {
                     ContentUnavailableView {
                         Label("Saved Unavailable", systemImage: "exclamationmark.triangle")
@@ -84,16 +102,24 @@ struct SavedView: View {
                             .accessibilityIdentifier("savedRetry")
                     }
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } else if state.reader.savedLoadedRevision < 0 {
                     ProgressView("Loading saved passages…")
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 } else if items.isEmpty {
-                    emptyState.listRowBackground(Color.clear)
+                    emptyState
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
+            }
+            Section {
                 ForEach(items) { item in
                     row(item)
                         .id(item.id)
+                        .listRowBackground(Color(.cardSurface))
+                        .listRowSeparatorTint(Color(.cardHairline))
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) { deleteButton(item) }
                         .swipeActions(edge: .leading) { if !item.unavailable { widgetButton(item).tint(Color(.accent)) } }
                         .contextMenu {
@@ -111,6 +137,7 @@ struct SavedView: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
         .coordinateSpace(.named(Self.listSpace))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             scroll.listHeight.value = size.height
@@ -120,19 +147,9 @@ struct SavedView: View {
         .onDisappear { scroll.commit?.cancel() }
         .scrollContentBackground(.hidden)
         .background(Color(.readingCanvas))
-        .safeAreaBar(edge: .top) {
-            if !dynamicType.isAccessibilitySize {
-                Picker("Show", selection: $state.savedFilter) {
-                    ForEach(SavedFilter.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("savedFilterSegments")
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-            }
-        }
         .navigationTitle("Saved")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
         .toolbar { toolbar }
     }
 
@@ -214,50 +231,74 @@ struct SavedView: View {
         }
     }
 
+    /// The saved words, with a highlight's own fill behind exactly those words (never altered text).
+    private func excerpt(_ item: SavedItem) -> AttributedString {
+        var text = AttributedString(item.text)
+        if let color = item.color { text.backgroundColor = Color(color.assetName) }
+        return text
+    }
+
+    /// Kind line: not color alone, so a highlight names its color.
+    private func kindLabel(_ item: SavedItem) -> some View {
+        Label {
+            if item.savedChapter {
+                if let count = item.verseCount { Text("Chapter · ^[\(count) verse](inflect: true)") } else { Text("Chapter") }
+            } else if let color = item.color {
+                if item.bookmark { Text("Highlight · \(color.title) · Bookmark") } else { Text("Highlight · \(color.title)") }
+            } else {
+                Text("Bookmark")
+            }
+        } icon: {
+            Image(systemName: item.savedChapter ? "book" : item.color != nil ? "highlighter" : "bookmark")
+        }
+    }
+
+    private func accessibilitySummary(_ item: SavedItem) -> String {
+        var parts = [item.reference, item.text]
+        if item.savedChapter {
+            parts.append(String(localized: "Saved chapter"))
+            if let count = item.verseCount {
+                parts.append(String(AttributedString(localized: "^[\(count) verse](inflect: true)").characters))
+            }
+        } else {
+            if let color = item.color { parts.append(color.accessibilityDescription) }
+            if item.bookmark { parts.append(String(localized: "Bookmarked")) }
+        }
+        if item.unavailable { parts.append(unavailableNote(item)) }
+        return parts.joined(separator: ". ")
+    }
+
+    private func unavailableNote(_ item: SavedItem) -> String {
+        item.savedChapter ? String(localized: "This chapter is not in the installed edition. Its reference has been kept.")
+                          : String(localized: "Saved words could not be located. Opens the chapter when available.")
+    }
+
     private func row(_ item: SavedItem) -> some View {
         Button {
             open(item)
         } label: {
-            // Matches Search results: accent reference, serif Scripture excerpt, labeled annotation kind.
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.reference).font(.subheadline.weight(.semibold)).foregroundStyle(Color(.accent))
-                Text(item.text).font(.system(.body, design: .serif)).foregroundStyle(Color(.readingPrimary))
-                    .lineLimit(dynamicType.isAccessibilitySize ? nil : 3)
-                if item.savedChapter {
-                    Label {
-                    if let count = item.verseCount {
-                        Text("Saved chapter · ^[\(count) verse](inflect: true)")
-                    } else {
-                        Text("Saved chapter")
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.reference).font(.subheadline.weight(.semibold)).foregroundStyle(Color(.accent))
+                    Text(excerpt(item)).font(.system(.body, design: .serif)).foregroundStyle(Color(.readingPrimary))
+                        .lineLimit(dynamicType.isAccessibilitySize ? nil : 2)
+                    kindLabel(item)
+                        .font(.footnote).foregroundStyle(Color(.readingSecondary))
+                    if item.unavailable {
+                        Text(unavailableNote(item)).font(.caption).foregroundStyle(Color(.readingSecondary))
                     }
-                } icon: {
-                    Image(systemName: "book.closed.fill")
                 }
-                        .font(.caption).foregroundStyle(Color(.readingSecondary))
-                }
-                if item.color != nil || item.bookmark {
-                    HStack(spacing: 14) {
-                        if let color = item.color {
-                            Label {
-                                Text(color.title)
-                            } icon: {
-                                Circle().fill(Color(color.assetName))
-                                    .overlay { Circle().strokeBorder(Color(.readingSecondary).opacity(0.45), lineWidth: 1) }
-                                    .frame(width: 12, height: 12)
-                            }
-                        }
-                        if item.bookmark { Label("Bookmarked", systemImage: "bookmark.fill") }
-                    }
-                    .font(.caption).foregroundStyle(Color(.readingSecondary))
-                }
-                if item.unavailable {
-                    Text(item.savedChapter ? "This chapter is not in the installed edition. Its reference has been kept."
-                                           : "Saved words could not be located. Opens the chapter when available.")
-                        .font(.caption).foregroundStyle(Color(.readingSecondary))
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color(.readingSecondary).opacity(0.6))
+                    .accessibilityHidden(true)
             }
             .padding(.vertical, 4)
+            .contentShape(.rect)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary(item))
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("savedItem-" + item.id)
     }
 

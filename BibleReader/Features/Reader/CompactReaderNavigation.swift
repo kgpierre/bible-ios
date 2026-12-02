@@ -7,6 +7,7 @@ struct CompactReaderNavigation: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Namespace private var glass
 
     private var collapsed: Bool {
         state.destination == .read && state.reader.navigationCollapsed && !dynamicType.isAccessibilitySize
@@ -20,16 +21,20 @@ struct CompactReaderNavigation: View {
                 if state.narration.status.isActive {
                     NarrationMiniPlayer(narration: state.narration, isElsewhere: state.isNarrationElsewhere, collapsed: collapsed,
                                         showReference: { state.showNarratedVerse() },
-                                        openSettings: { state.isReadAloudSettingsPresented = true })
+                                        openSettings: { state.isReadAloudSettingsPresented = true },
+                                        glassNamespace: glass)
                         .frame(maxWidth: .infinity, alignment: collapsed ? .leading : .center)
                 }
                 ReaderNavigationLayout(stack: dynamicType.isAccessibilitySize, compactHeight: verticalSizeClass == .compact) {
-                    PassageButton(state: state)
+                    PassageButton(state: state, showsPlay: !state.narration.status.isActive)
                     destinations
                 }
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: collapsed)
+        // Starting Read Aloud: the player buds out of the passage capsule's glass while the
+        // capsule's play button folds away; stopping melts it back (owner request, 1 December 2026).
+        .animation(reduceMotion ? nil : .bouncy(duration: 0.5, extraBounce: 0.08), value: state.narration.status.isActive)
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
@@ -140,6 +145,9 @@ struct PassageButton: View {
     @Bindable var state: AppState
     /// Inside another glass capsule (beside Read Aloud's player), so it draws no glass of its own.
     var embedded = false
+    /// A Read Aloud play button at the capsule's trailing end, where the player appears once it
+    /// starts (owner request, 1 December 2026). Callers show it only while nothing is narrating.
+    var showsPlay = false
 
     private var passageLabel: String { state.reader.document?.reference ?? String(localized: "Chapters") }
     private var shortPassageLabel: String {
@@ -149,6 +157,36 @@ struct PassageButton: View {
     }
 
     var body: some View {
+        if showsPlay {
+            HStack(spacing: 0) {
+                chapterButton
+                Divider().frame(height: 28)
+                playButton
+            }
+            .modifier(PassageGlass(enabled: !embedded))
+        } else {
+            chapterButton.modifier(PassageGlass(enabled: !embedded))
+        }
+    }
+
+    private var playButton: some View {
+        Button { state.readCurrentChapterAloud() } label: {
+            Image(systemName: "play.fill")
+                .font(.body.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(minWidth: 48, minHeight: 56)
+                .padding(.trailing, 4)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color(.readingPrimary))
+        .disabled(state.reader.document == nil || state.reader.isLoading)
+        .accessibilityLabel("Read Chapter Aloud")
+        .accessibilityIdentifier("passagePlayButton")
+        .accessibilityShowsLargeContentViewer { Label("Read Chapter Aloud", systemImage: "play.fill") }
+    }
+
+    private var chapterButton: some View {
         Button {
             state.isChapterPickerPresented = true
         } label: {
@@ -164,7 +202,6 @@ struct PassageButton: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color(.readingPrimary))
-        .modifier(PassageGlass(enabled: !embedded))
         .accessibilityLabel("Choose chapter, \(state.reader.document?.reference ?? "Bible")")
         .accessibilityIdentifier("passageButton")
         .popover(isPresented: $state.isChapterPickerPresented) {
@@ -180,7 +217,9 @@ extension PassageButton {
             title.font(.body.weight(.semibold))
             Image(systemName: "chevron.down").font(.caption.weight(.semibold))
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 16)
+        // Beside the play button the divider already separates them (owner report, 1 December 2026).
+        .padding(.trailing, showsPlay ? 10 : 16)
         .frame(minHeight: 56)
     }
 }
@@ -268,7 +307,7 @@ struct PassageControls: View {
     var body: some View {
         GlassEffectContainer(spacing: 8) {
             if !state.narration.status.isActive {
-                PassageButton(state: state)
+                PassageButton(state: state, showsPlay: true)
             } else if mergesPlayer && !dynamicType.isAccessibilitySize {
                 HStack(spacing: 0) {
                     // The chapter keeps its full label; the player drops controls into its menu instead.

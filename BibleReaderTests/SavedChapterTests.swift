@@ -94,3 +94,33 @@ struct SavedChapterTests {
         #expect(try await store.savedChapterIDs().contains("eng-kjv-1769-protestant:XYZ:1"))
     }
 }
+
+struct SaveConfirmationTests {
+    @MainActor @Test func confirmationPublishesOnlyAfterCommit() async throws {
+        let corpus = try #require(Bundle.main.url(forResource: "BibleCorpus", withExtension: "sqlite"))
+        let user = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("User.sqlite")
+        let store = try BibleStore(corpusURL: corpus, userURL: user)
+        let reader = ReaderState(makeStore: { store })
+        await reader.load()
+        #expect(reader.saveConfirmation == nil)
+        await reader.setCurrentChapterSaved(true)
+        #expect(reader.saveConfirmation?.kind == .chapterSaved)
+        let first = reader.saveConfirmation?.id
+        await reader.setCurrentChapterSaved(false)
+        #expect(reader.saveConfirmation?.kind == .chapterRemoved)
+        #expect(reader.saveConfirmation?.id != first)
+    }
+
+    @MainActor @Test func failedSaveDoesNotConfirm() async throws {
+        let corpus = try #require(Bundle.main.url(forResource: "BibleCorpus", withExtension: "sqlite"))
+        let user = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("User.sqlite")
+        let store = try BibleStore(corpusURL: corpus, userURL: user)
+        let reader = ReaderState(makeStore: { store })
+        await reader.load()
+        // Force a write failure: a chapter that does not exist is rejected by the store.
+        reader.chapterID = "eng-kjv-1769-protestant:JHN:99"
+        await reader.setCurrentChapterSaved(true)
+        #expect(reader.saveConfirmation == nil)
+        #expect(reader.errorMessage != nil)
+    }
+}
